@@ -1,0 +1,17 @@
+node_modules/
+reports/
+test-results/
+playwright-report/
+blob-report/
+.auth/
+*.log
+
+# Secrets: only the *.example files are committed
+.env
+env/.env.*
+!env/.env.*.example
+
+# Raw Jira dumps can hold customer data; the analysis and test-cases.json are committed
+test-cases/**/story-context.*
+
+.claude/settings.local.json

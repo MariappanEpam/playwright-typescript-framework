@@ -1,0 +1,5 @@
+# LF everywhere: the CI pipeline runs bash on Linux runners
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.zip binary

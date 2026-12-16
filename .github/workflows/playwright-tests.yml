@@ -1,0 +1,305 @@
+# Playwright UI/API test pipeline for CRB applications.
+#
+# Run it from the Actions tab ("Run workflow"), call it from another workflow (workflow_call),
+# or let the schedule run the nightly regression.
+#
+#   test_category  smoke      tests tagged @smoke
+#                  regression every test
+#                  ui         every UI suite (projects *-ui)
+#                  api        every API suite (projects *-api)
+#                  story      tests of the Jira key(s) in `filter`, e.g. CRB-123 or CRB-123,CRB-456
+#                  custom     tests whose title/tags match the regex in `filter`
+#   app            limits any category to one app from config/apps.config.ts
+#   shards         number of VMs the run is split across (Playwright --shard)
+#   workers        parallel workers on each VM
+#
+# Secrets: create a GitHub Environment per test environment (dev, qa, uat, staging) with one
+# secret, TEST_ENV_FILE, holding the full contents of env/.env.<environment> (see env/.env.dev.example).
+# Optional repository variable PLAYWRIGHT_RUNNER selects the runner label (default ubuntu-latest),
+# e.g. a self-hosted VM pool.
+
+name: Playwright tests
+run-name: "${{ inputs.test_category || 'regression' }} | ${{ inputs.app || 'all apps' }} | ${{ inputs.environment || 'qa' }} | ${{ inputs.shards || 2 }} shard(s)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      test_category:
+        description: Test category to run
+        type: choice
+        required: true
+        default: smoke
+        options: [smoke, regression, ui, api, story, custom]
+      app:
+        description: Only this app (name from config/apps.config.ts). Blank = all apps
+        type: string
+        default: ''
+      filter:
+        description: "story: Jira key(s), e.g. CRB-123,CRB-456 | custom: grep regex | otherwise ignored"
+        type: string
+        default: ''
+      environment:
+        description: Test environment (loads env/.env.<environment>)
+        type: choice
+        default: qa
+        options: [dev, qa, uat, staging]
+      shards:
+        description: Number of VMs to split the run across (1-20)
+        type: number
+        default: 2
+      workers:
+        description: Parallel workers per VM (1-16)
+        type: number
+        default: 4
+  workflow_call:
+    inputs:
+      test_category: { type: string, required: true }
+      app: { type: string, default: '' }
+      filter: { type: string, default: '' }
+      environment: { type: string, default: qa }
+      shards: { type: number, default: 2 }
+      workers: { type: number, default: 4 }
+    secrets:
+      TEST_ENV_FILE: { required: false }
+  schedule:
+    - cron: '0 2 * * 1-5' # 02:00 UTC Mon-Fri: full regression on qa with the defaults below
+
+permissions:
+  contents: read
+
+concurrency:
+  group: playwright-${{ github.ref }}-${{ inputs.test_category || 'regression' }}-${{ inputs.app }}-${{ inputs.environment || 'qa' }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '22'
+  # Inputs are empty on scheduled runs; these are the scheduled defaults.
+  TEST_CATEGORY: ${{ inputs.test_category || 'regression' }}
+  APP: ${{ inputs.app }}
+  FILTER: ${{ inputs.filter }}
+  TEST_ENV: ${{ inputs.environment || 'qa' }}
+  SHARDS: ${{ inputs.shards || 2 }}
+  WORKERS: ${{ inputs.workers || 4 }}
+
+jobs:
+  plan:
+    name: Plan (${{ inputs.test_category || 'regression' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      project: ${{ steps.plan.outputs.project }}
+      grep: ${{ steps.plan.outputs.grep }}
+      browsers: ${{ steps.plan.outputs.browsers }}
+      shard_matrix: ${{ steps.plan.outputs.shard_matrix }}
+      shard_total: ${{ steps.plan.outputs.shard_total }}
+      workers: ${{ steps.plan.outputs.workers }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+
+      - name: Translate inputs into Playwright filters
+        id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+
+          [[ "$APP" =~ ^([a-z][a-z0-9-]*)?$ ]] || fail "app must be an app name like billing-portal, got '$APP'"
+          [[ "$SHARDS" =~ ^[0-9]+$ ]] && (( SHARDS >= 1 && SHARDS <= 20 )) || fail "shards must be 1-20, got '$SHARDS'"
+          [[ "$WORKERS" =~ ^[0-9]+$ ]] && (( WORKERS >= 1 && WORKERS <= 16 )) || fail "workers must be 1-16, got '$WORKERS'"
+
+          suite='*'; grep=''
+          case "$TEST_CATEGORY" in
+            smoke)      grep='@smoke\b' ;;
+            regression) ;;
+            ui)         suite='ui' ;;
+            api)        suite='api' ;;
+            story)
+              keys=$(echo "$FILTER" | tr -d ' ' | tr '[:lower:]' '[:upper:]')
+              [[ "$keys" =~ ^[A-Z][A-Z0-9_]+-[0-9]+(,[A-Z][A-Z0-9_]+-[0-9]+)*$ ]] \
+                || fail "category 'story' needs filter = Jira key(s) like CRB-123 or CRB-123,CRB-456"
+              grep="@(${keys//,/|})\\b" ;;
+            custom)
+              [[ -n "$FILTER" ]] || fail "category 'custom' needs a grep regex in filter"
+              grep="$FILTER" ;;
+            *) fail "unknown test_category '$TEST_CATEGORY'" ;;
+          esac
+
+          project="${APP:-*}-${suite}"
+          [[ "$project" == '*-*' ]] && project=''
+
+          # API-only runs skip the browser download.
+          browsers=true
+          [[ "$suite" == 'api' ]] && browsers=false
+
+          {
+            echo "project=$project"
+            echo "grep=$grep"
+            echo "browsers=$browsers"
+            echo "shard_total=$SHARDS"
+            echo "workers=$WORKERS"
+            echo "shard_matrix=$(seq -s, 1 "$SHARDS" | sed 's/^/[/; s/$/]/')"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Test plan"
+            echo "| Category | App | Environment | Project filter | Grep | Shards x workers |"
+            echo "|---|---|---|---|---|---|"
+            echo "| $TEST_CATEGORY | ${APP:-all} | $TEST_ENV | \`${project:-all}\` | \`${grep:-none}\` | $SHARDS x $WORKERS |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check that the filters select tests
+        shell: bash
+        env:
+          PROJECT: ${{ steps.plan.outputs.project }}
+          GREP: ${{ steps.plan.outputs.grep }}
+        run: |
+          set -euo pipefail
+          args=(--list --pass-with-no-tests)
+          [[ -n "$PROJECT" ]] && args+=("--project=$PROJECT")
+          [[ -n "$GREP" ]] && args+=(--grep "$GREP")
+          out=$(npx playwright test "${args[@]}") || { echo "::error::Playwright rejected the filters (unknown app?)"; exit 1; }
+          total=$(echo "$out" | grep -E '^Total: [0-9]+' || true)
+          echo "${total:-Total: 0 tests}"
+          [[ "$total" =~ ^Total:\ [1-9] ]] || { echo "::error::No tests match these filters"; exit 1; }
+          echo "Selected: $total" >> "$GITHUB_STEP_SUMMARY"
+
+  test:
+    name: Shard ${{ matrix.shard }}/${{ needs.plan.outputs.shard_total }}
+    needs: plan
+    runs-on: ${{ vars.PLAYWRIGHT_RUNNER || 'ubuntu-latest' }}
+    environment: ${{ inputs.environment || 'qa' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shard_matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+
+      - name: Get Playwright version
+        id: pw
+        if: needs.plan.outputs.browsers == 'true'
+        shell: bash
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache browsers
+        id: browser-cache
+        if: needs.plan.outputs.browsers == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
+
+      - name: Install browsers
+        if: needs.plan.outputs.browsers == 'true' && steps.browser-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+
+      - name: Install browser system dependencies
+        if: needs.plan.outputs.browsers == 'true' && steps.browser-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
+
+      - name: Write environment file
+        shell: bash
+        env:
+          TEST_ENV_FILE: ${{ secrets.TEST_ENV_FILE }}
+        run: |
+          if [[ -z "$TEST_ENV_FILE" ]]; then
+            echo "::warning::Secret TEST_ENV_FILE is not set for environment '$TEST_ENV'; tests needing app URLs will be skipped"
+          else
+            mkdir -p env
+            printf '%s\n' "$TEST_ENV_FILE" > "env/.env.$TEST_ENV"
+          fi
+
+      - name: Run Playwright (shard ${{ matrix.shard }}/${{ needs.plan.outputs.shard_total }})
+        shell: bash
+        env:
+          PROJECT: ${{ needs.plan.outputs.project }}
+          GREP: ${{ needs.plan.outputs.grep }}
+          SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.shard_total }}
+          PW_WORKERS: ${{ needs.plan.outputs.workers }}
+          PLAYWRIGHT_BLOB_OUTPUT_DIR: blob-report
+        run: |
+          set -euo pipefail
+          args=(--shard="$SHARD" --workers="$PW_WORKERS" --reporter=list,blob)
+          [[ -n "$PROJECT" ]] && args+=("--project=$PROJECT")
+          [[ -n "$GREP" ]] && args+=(--grep "$GREP")
+          # A shard can be empty when there are fewer test files than shards.
+          npx playwright test "${args[@]}" --pass-with-no-tests
+
+      - name: Upload shard report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: blob-report-${{ matrix.shard }}
+          path: blob-report
+          retention-days: 3
+          if-no-files-found: ignore
+
+  report:
+    name: Merge reports
+    needs: [plan, test]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: blob-report-*
+          path: all-blob-reports
+          merge-multiple: true
+
+      - name: Merge shard reports
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: reports/html
+          PLAYWRIGHT_HTML_OPEN: never
+          PLAYWRIGHT_JUNIT_OUTPUT_FILE: reports/junit.xml
+          PLAYWRIGHT_JSON_OUTPUT_FILE: reports/results.json
+        run: npx playwright merge-reports --reporter=html,junit,json ./all-blob-reports
+
+      - name: Write run summary
+        if: always()
+        shell: bash
+        run: |
+          [[ -f reports/results.json ]] || { echo "No merged results" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          node - >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          const r = require('./reports/results.json');
+          const s = r.stats;
+          console.log('### Results');
+          console.log('| Passed | Failed | Flaky | Skipped | Duration |');
+          console.log('|---|---|---|---|---|');
+          console.log(`| ${s.expected} | ${s.unexpected} | ${s.flaky} | ${s.skipped} | ${(s.duration / 60000).toFixed(1)} min |`);
+          const failed = [];
+          const walk = (suite, path) => {
+            for (const spec of suite.specs ?? []) for (const t of spec.tests)
+              if (t.status === 'unexpected') failed.push(`- [${t.projectName}] ${[...path, spec.title].join(' › ')}`);
+            for (const child of suite.suites ?? []) walk(child, [...path, child.title]);
+          };
+          for (const suite of r.suites) walk(suite, []);
+          if (failed.length) console.log(`\n#### Failed\n${failed.slice(0, 50).join('\n')}`);
+          EOF
+
+      - name: Upload HTML report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-${{ github.run_number }}
+          path: reports/
+          retention-days: 14
+          if-no-files-found: ignore

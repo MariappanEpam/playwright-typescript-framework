@@ -1,16 +1,29 @@
 /**
  * Reference spec showing the conventions generated specs follow.
- * Story CRB-0 and test cases CRB-1/CRB-2 are placeholders: delete this file once real stories exist.
+ * Story CRB-0 and test cases CRB-1/CRB-2/CRB-5 are placeholders: delete this file once real stories exist.
  */
 import { test, expect } from '@apps/example/fixtures';
 import { jira } from '@core/traceability';
 
-test.describe('CRB-0 Login', () => {
+// Most UI tests: start signed in with the session stored by tests/example/auth.setup.ts.
+test.describe('CRB-0 Dashboard (signed in)', () => {
+  test('[CRB-5] Signed-in user opens the dashboard without logging in again', jira({ story: 'CRB-0', testCase: 'CRB-5', tags: ['smoke'] }), async ({ dashboardPage }) => {
+    await dashboardPage.open();
+
+    await expect(dashboardPage.page).toHaveURL(/\/dashboard/);
+    await expect(dashboardPage.heading).toBeVisible();
+  });
+});
+
+// Tests of the login itself start signed out.
+test.describe('CRB-0 Login (signed out)', () => {
+  test.use({ authRole: 'anonymous' });
+
   test.beforeEach(async ({ loginPage }) => {
     await loginPage.open();
   });
 
-  test('[CRB-1] Registered user signs in and lands on the dashboard', jira({ story: 'CRB-0', testCase: 'CRB-1', tags: ['smoke'] }), async ({ loginPage, dashboardPage, appConfig }) => {
+  test('[CRB-1] Registered user signs in and lands on the dashboard', jira({ story: 'CRB-0', testCase: 'CRB-1' }), async ({ loginPage, dashboardPage, appConfig }) => {
     test.skip(!appConfig.username || !appConfig.password, 'EXAMPLE_USERNAME / EXAMPLE_PASSWORD not set');
 
     await loginPage.login(appConfig.username!, appConfig.password!);

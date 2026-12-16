@@ -15,6 +15,12 @@ Locators come from the real application:
 - Otherwise write the best locator from the story and existing code, and mark it `// TODO verify locator`. List these in your report.
 - Never log in with, print, or commit real credentials; use `appConfig.username` / `appConfig.password`.
 
+Sign-in (see "Authorization" in CLAUDE.md):
+- Tests start signed in from the session stored by `tests/<app>/auth.setup.ts`. Do not add login steps to tests or `beforeEach`.
+- Tests of the login page itself, or of signed-out behaviour: a describe with `test.use({ authRole: 'anonymous' })`.
+- Role-specific behaviour: `test.use({ authRole: '<role>' })`. If the role is not in the app's `auth.roles`, add it and report the `<PREFIX>_<ROLE>_USERNAME/_PASSWORD` variables the user must set.
+- If the app has no session setup yet (UI auth `none` but the app needs sign-in), set its `auth.ui.provider` and write `tests/<app>/auth.setup.ts` with `defineSessionSetup`.
+
 Write:
 1. Page objects / components in `src/apps/<app>/ui/pages|components/`, registered as fixtures in `src/apps/<app>/fixtures.ts`.
 2. One spec per story: `tests/<app>/ui/<key-lowercase>-<slug>.spec.ts`. One `test` per test case, titled `[<jiraKey>] <title>` and tagged with `jira({ story, testCase: jiraKey })`. Steps of the test case map to code; expected results map to `expect` calls. If a test case has no `jiraKey` yet (Jira writes were skipped), title it `[<TC-id>] ...`, use `jira({ story })` only, and say so in the report.

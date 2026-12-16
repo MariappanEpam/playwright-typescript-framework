@@ -58,10 +58,34 @@ TEST_ENV=qa npx playwright test              # another environment
 npm run report
 
 # add a CRB application
-npm run new:app -- billing-portal
+npm run new:app -- billing-portal --api-auth=auth0 --ui-auth=auth0
 ```
 
 Tests skip (rather than fail) when the base URL of their app is not set for the selected `TEST_ENV`.
+
+## Authorization
+
+Each app chooses its providers in `config/apps.config.ts`:
+
+```ts
+auth: {
+  roles: ['default', 'admin'],
+  api: { provider: 'auth0', grant: 'client_credentials' }, // or 'oauth2' | 'bearer' | 'none'
+  ui:  { provider: 'auth0' },                              // or 'oauth2' | 'form' | 'none'
+},
+```
+
+| API provider | What it does | Variables (prefix per app) |
+|---|---|---|
+| `oauth2` | any OAuth 2.0 token endpoint (Keycloak, Entra ID, Okta, in-house); grant `client_credentials` or `password`; client auth in the body or HTTP Basic (`clientAuth: 'basic'`) | `_OAUTH2_TOKEN_URL`, `_CLIENT_ID`, `_CLIENT_SECRET`, `_SCOPE`, `_AUDIENCE` |
+| `auth0` | Auth0 `/oauth/token` with audience; `password` grant uses password-realm when `_AUTH0_REALM` is set | `_AUTH0_DOMAIN`, `_CLIENT_ID`, `_CLIENT_SECRET`, `_AUDIENCE`, `_SCOPE`, `_REALM` |
+| `bearer` | static token | `_API_TOKEN` |
+
+- **Overrides per environment:** `<PREFIX>_API_AUTH_PROVIDER`, `<PREFIX>_API_AUTH_GRANT` and `<PREFIX>_UI_AUTH_PROVIDER` replace the configured providers for one environment, e.g. Keycloak in dev and Auth0 in qa.
+- **Token caching:** each token is fetched once and shared by all workers through a file lock, then refreshed 2 minutes before it expires. This keeps runs within Auth0's limits on machine-to-machine tokens.
+- **Stored UI sessions:** the `<app>-auth` setup project runs `tests/<app>/auth.setup.ts` before the UI tests. It signs in once per role (through Auth0 Universal Login, an OAuth 2.0 hosted page, or the app's own form) and saves the session with Playwright `storageState` in `.auth/<env>/<app>/<role>.json`. UI tests then start signed in. Locally a session is reused for `AUTH_SESSION_MAX_AGE_MINUTES` (default 60).
+- **Roles:** `test.use({ authRole: 'admin' })` switches both the API token and the UI session; `'anonymous'` means signed out. The `default` role reads `<PREFIX>_USERNAME` / `_PASSWORD`, other roles read `<PREFIX>_<ROLE>_USERNAME` / `_PASSWORD`. A role without credentials makes its tests skip with the reason.
+- **Secrets:** tracing, video and screenshots are off for the sign-in step, so passwords never reach reports, and `.auth/` is gitignored.
 
 ## CI: GitHub Actions
 

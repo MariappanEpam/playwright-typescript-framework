@@ -1,7 +1,10 @@
 /**
- * npm run new:app -- <app-name> [--ui-only | --api-only]
+ * npm run new:app -- <app-name> [--ui-only | --api-only] [--api-auth=<provider>] [--ui-auth=<provider>]
  *
- * Scaffolds src/apps/<app>, tests/<app>/{ui,api}, registers the app in
+ *   --api-auth  oauth2 | auth0 | bearer | none   (default none)
+ *   --ui-auth   auth0 | oauth2 | form | none     (default none)
+ *
+ * Scaffolds src/apps/<app>, tests/<app>/{ui,api} and tests/<app>/auth.setup.ts, registers the app in
  * config/apps.config.ts and adds its variables to env/.env.dev.example.
  */
 import fs from 'node:fs';
@@ -11,8 +14,11 @@ import { apps } from '@config/apps.config';
 
 const args = process.argv.slice(2);
 const name = args.find((a) => !a.startsWith('--'));
+const option = (key: string) => args.find((a) => a.startsWith(`--${key}=`))?.split('=')[1];
+const usage = 'Usage: npm run new:app -- <app-name> [--ui-only | --api-only] [--api-auth=oauth2|auth0|bearer|none] [--ui-auth=auth0|oauth2|form|none]';
+
 if (!name || !/^[a-z][a-z0-9-]*$/.test(name)) {
-  console.error('Usage: npm run new:app -- <app-name> [--ui-only | --api-only]   (kebab-case name)');
+  console.error(`${usage}   (kebab-case name)`);
   process.exit(2);
 }
 if (apps.some((a) => a.name === name)) {
@@ -21,6 +27,13 @@ if (apps.some((a) => a.name === name)) {
 }
 
 const suites = args.includes('--ui-only') ? ['ui'] : args.includes('--api-only') ? ['api'] : ['ui', 'api'];
+const apiAuth = option('api-auth') ?? 'none';
+const uiAuth = suites.includes('ui') ? (option('ui-auth') ?? 'none') : 'none';
+if (!['oauth2', 'auth0', 'bearer', 'none'].includes(apiAuth) || !['auth0', 'oauth2', 'form', 'none'].includes(uiAuth)) {
+  console.error(usage);
+  process.exit(2);
+}
+
 const prefix = name.toUpperCase().replace(/-/g, '_');
 const pascal = name.replace(/(^|-)([a-z0-9])/g, (_, __, c: string) => c.toUpperCase());
 
@@ -31,12 +44,13 @@ const write = (rel: string, content: string) => {
   console.log(`  ${rel}`);
 };
 
-console.log(`Scaffolding ${name}:`);
+console.log(`Scaffolding ${name} (API auth: ${apiAuth}, UI auth: ${uiAuth}):`);
 write(
   `src/apps/${name}/fixtures.ts`,
   `import { createAppTest } from '@core/fixtures/appTest';
 
 // Register page objects (ui/pages) and API clients (api/clients) of ${name} here.
+// API clients take the authHeaders fixture: new MyClient(request, authHeaders).
 interface ${pascal}Fixtures {}
 
 export const test = createAppTest('${name}').extend<${pascal}Fixtures>({});
@@ -46,6 +60,30 @@ export { expect } from '@playwright/test';
 );
 for (const dir of ['ui/pages', 'ui/components', 'api/clients', 'api/schemas', 'data']) write(`src/apps/${name}/${dir}/.gitkeep`, '');
 for (const suite of suites) write(`tests/${name}/${suite}/.gitkeep`, '');
+if (suites.includes('ui')) {
+  write(
+    `tests/${name}/auth.setup.ts`,
+    uiAuth === 'form'
+      ? `import { defineSessionSetup } from '@core/auth/session';
+
+// Fill the app's own login form; the session is stored per role for the ${name}-ui tests.
+defineSessionSetup({
+  app: '${name}',
+  login: async (page, { username, password }) => {
+    await page.getByLabel('Username').fill(username); // TODO use the app's login page object
+    await page.getByLabel('Password').fill(password);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+  },
+});
+`
+      : `import { defineSessionSetup } from '@core/auth/session';
+
+// Signs in through the hosted login page (auth0 / oauth2) and stores the session per role.
+// Runs only when the app's UI auth provider is not 'none'.
+defineSessionSetup({ app: '${name}' });
+`,
+  );
+}
 
 const configFile = path.join(projectRoot, 'config/apps.config.ts');
 const marker = '  // <new-app-marker>';
@@ -54,6 +92,11 @@ const entry = `  {
     displayName: '${pascal}',
     envPrefix: '${prefix}',
     suites: [${suites.map((s) => `'${s}'`).join(', ')}],
+    auth: {
+      roles: ['default'],
+      api: { provider: '${apiAuth}'${apiAuth === 'oauth2' || apiAuth === 'auth0' ? ", grant: 'client_credentials'" : ''} },
+      ui: { provider: '${uiAuth}' },
+    },
     jira: {
       projectKeys: [],
       components: [],
@@ -64,10 +107,10 @@ const entry = `  {
 fs.writeFileSync(configFile, fs.readFileSync(configFile, 'utf8').replace(marker, `${entry}${marker}`));
 console.log('  config/apps.config.ts (registered)');
 
-const envExample = path.join(projectRoot, 'env/.env.dev.example');
-fs.appendFileSync(
-  envExample,
-  `\n# ---------- ${name} ----------\n${prefix}_UI_BASE_URL=\n${prefix}_API_BASE_URL=\n${prefix}_USERNAME=\n${prefix}_PASSWORD=\n${prefix}_API_TOKEN=\n`,
-);
+const vars = [`${prefix}_UI_BASE_URL=`, `${prefix}_API_BASE_URL=`, `${prefix}_USERNAME=`, `${prefix}_PASSWORD=`];
+if (apiAuth === 'oauth2') vars.push(...['TOKEN_URL', 'CLIENT_ID', 'CLIENT_SECRET', 'SCOPE', 'AUDIENCE'].map((v) => `${prefix}_OAUTH2_${v}=`));
+if (apiAuth === 'auth0') vars.push(...['DOMAIN', 'CLIENT_ID', 'CLIENT_SECRET', 'AUDIENCE', 'SCOPE', 'REALM'].map((v) => `${prefix}_AUTH0_${v}=`));
+if (apiAuth === 'bearer') vars.push(`${prefix}_API_TOKEN=`);
+fs.appendFileSync(path.join(projectRoot, 'env/.env.dev.example'), `\n# ---------- ${name} ----------\n${vars.join('\n')}\n`);
 console.log('  env/.env.dev.example (variables added)');
-console.log(`\nNext: fill jira.projectKeys/components/labels for ${name} in config/apps.config.ts and set ${prefix}_* in env/.env.<TEST_ENV>.`);
+console.log(`\nNext: fill jira.projectKeys/components/labels and auth.roles for ${name} in config/apps.config.ts, and set ${prefix}_* in env/.env.<TEST_ENV>.`);

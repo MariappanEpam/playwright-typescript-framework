@@ -1,11 +1,14 @@
 import { defineConfig, devices, type Project } from '@playwright/test';
 import { apps } from './config/apps.config';
 import { getAppConfig, loadEnv, testEnv } from './src/core/config/env';
+import { uiAuthProvider } from './src/core/auth/authSettings';
 
 loadEnv();
 
 /**
- * One project per app and suite: <app>-ui and <app>-api, testDir tests/<app>/<suite>.
+ * Per app: <app>-ui (tests/<app>/ui) and <app>-api (tests/<app>/api).
+ * Apps with UI auth also get <app>-auth, which runs tests/<app>/auth.setup.ts first and stores a
+ * signed-in session per role; <app>-ui depends on it, so selecting <app>-ui runs it too.
  * Run a subset with --project=<app>-ui, --project=*-api, or APPS=app1,app2.
  */
 const selected = process.env.APPS?.split(',').map((a) => a.trim()).filter(Boolean);
@@ -14,12 +17,28 @@ const projects: Project[] = apps
   .filter((app) => !selected || selected.includes(app.name))
   .flatMap((app) => {
     const config = getAppConfig(app.name);
-    return app.suites.map((suite): Project =>
+    const uiAuth = app.suites.includes('ui') && uiAuthProvider(app.name) !== 'none';
+    const browser = { ...devices['Desktop Chrome'], baseURL: config.uiBaseUrl };
+
+    const authSetup: Project[] = uiAuth
+      ? [
+          {
+            name: `${app.name}-auth`,
+            testDir: `./tests/${app.name}`,
+            testMatch: 'auth.setup.ts',
+            // Never record the login: traces, videos and screenshots would contain the password.
+            use: { ...browser, trace: 'off', video: 'off', screenshot: 'off' },
+          },
+        ]
+      : [];
+
+    const suites = app.suites.map((suite): Project =>
       suite === 'ui'
         ? {
             name: `${app.name}-ui`,
             testDir: `./tests/${app.name}/ui`,
-            use: { ...devices['Desktop Chrome'], baseURL: config.uiBaseUrl },
+            dependencies: uiAuth ? [`${app.name}-auth`] : [],
+            use: browser,
           }
         : {
             name: `${app.name}-api`,
@@ -27,6 +46,7 @@ const projects: Project[] = apps
             use: { baseURL: config.apiBaseUrl, extraHTTPHeaders: { Accept: 'application/json' } },
           },
     );
+    return [...authSetup, ...suites];
   });
 
 export default defineConfig({

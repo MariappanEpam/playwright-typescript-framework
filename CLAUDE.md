@@ -32,7 +32,8 @@ config/apps.config.ts         registry of CRB apps: env prefix, suites, Jira com
 env/.env.<TEST_ENV>           per-environment URLs and credentials (copy from env/.env.dev.example, never commit)
 src/core/                     shared framework, app-agnostic
   config/env.ts               env loading, getAppConfig(app)
-  fixtures/appTest.ts         createAppTest(app): base test with appConfig, skips when the suite's URL is unset
+  fixtures/appTest.ts         createAppTest(app): appConfig, authRole, authHeaders, stored UI session; skips when the suite's URL is unset
+  auth/                       API tokens (OAuth 2.0, Auth0, bearer) with caching; UI session setup and hosted-login helpers
   api/ApiClient.ts            base for API clients: status assertion, zod schema parsing, test steps
   ui/BasePage.ts              BasePage / BaseComponent for page objects
   traceability.ts             jira({ story, testCase }) -> tags + annotations
@@ -45,11 +46,13 @@ src/apps/<app>/               everything specific to one app
 src/jira/                     Jira REST client, story context builder, test-case schema and sync
 scripts/                      CLI entry points behind the npm scripts
 tests/<app>/ui|api/           specs; Playwright project <app>-ui / <app>-api per folder
+tests/<app>/auth.setup.ts     signs in per role and stores the UI session (project <app>-auth, runs before <app>-ui)
+.auth/                        stored sessions and cached tokens per environment (gitignored, never commit)
 test-cases/<STORY-KEY>/       analysis.md + test-cases.json per story (committed: this is the traceability record)
 .github/workflows/            GitHub Actions pipelines
 ```
 
-Add an app with `npm run new:app -- <name>`, then fill its `jira` matching rules in `config/apps.config.ts`.
+Add an app with `npm run new:app -- <name> --api-auth=<provider> --ui-auth=<provider>`, then fill its `jira` matching rules and `auth.roles` in `config/apps.config.ts`.
 
 CI: `.github/workflows/playwright-tests.yml` takes `test_category` (smoke, regression, ui, api, story, custom) plus optional app, filter, environment, shards and workers. Categories rely on tags, so keep tagging smoke cases with `tags: ['smoke']`.
 
@@ -73,8 +76,16 @@ Page objects
 
 API clients
 - Extend `ApiClient`; one class per resource; method per endpoint. Pass `expectedStatus` and a zod `schema` for the happy path.
+- Register clients in the app's fixtures with the `authHeaders` fixture: `new OrdersClient(request, authHeaders)`. Never build Authorization headers or fetch tokens in a spec or client.
 - Negative tests call with the expected error status (e.g. 400, 401, 404) and assert on the body.
 - Schemas in `api/schemas/<resource>.schema.ts`; export the inferred types.
+
+Authorization
+- Each app sets its providers in `config/apps.config.ts` under `auth`: API `oauth2` | `auth0` | `bearer` | `none`, UI `auth0` | `oauth2` | `form` | `none`. Env vars per provider are in `env/.env.dev.example`; `<PREFIX>_API_AUTH_PROVIDER` / `_UI_AUTH_PROVIDER` override per environment.
+- `authRole` picks the user for both the API token and the UI session: `'default'`, a role listed in `auth.roles`, or `'anonymous'` (signed out). Default is `'default'`; change it per describe with `test.use({ authRole: 'admin' })`.
+- UI tests start signed in from the stored session. Do not log in inside a test, except in tests of the login itself, which use `test.use({ authRole: 'anonymous' })`.
+- Authorization test cases: no token / signed out -> `authRole: 'anonymous'`; insufficient permission -> a lower-privileged role. Add a new role to `auth.roles` and its `<PREFIX>_<ROLE>_USERNAME/_PASSWORD`, and tell the user which variables to set.
+- Tokens and sessions are secrets: never log, attach, or assert on their values.
 
 ## Commands
 

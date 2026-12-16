@@ -43,7 +43,6 @@ export interface AppConfig {
   apiBaseUrl?: string;
   username?: string;
   password?: string;
-  apiToken?: string;
 }
 
 export function getAppConfig(appName: string): AppConfig {
@@ -54,7 +53,6 @@ export function getAppConfig(appName: string): AppConfig {
     apiBaseUrl: optionalEnv(`${envPrefix}_API_BASE_URL`),
     username: optionalEnv(`${envPrefix}_USERNAME`),
     password: optionalEnv(`${envPrefix}_PASSWORD`),
-    apiToken: optionalEnv(`${envPrefix}_API_TOKEN`),
   };
 }
 

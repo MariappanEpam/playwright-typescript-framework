@@ -14,7 +14,8 @@ Before writing code read:
 
 Write:
 1. Zod schemas in `src/apps/<app>/api/schemas/<resource>.schema.ts` for the request and response bodies the tests touch; export inferred types.
-2. Client methods in `src/apps/<app>/api/clients/<Resource>Client.ts` extending `ApiClient`, registered as a fixture in `src/apps/<app>/fixtures.ts` with auth headers from `appConfig`.
+2. Client methods in `src/apps/<app>/api/clients/<Resource>Client.ts` extending `ApiClient`, registered as a fixture in `src/apps/<app>/fixtures.ts` as `new XClient(request, authHeaders)`. The token comes from the app's configured provider (OAuth 2.0, Auth0 or bearer, see "Authorization" in CLAUDE.md); never fetch tokens or build Authorization headers yourself.
+   - Authorization cases: missing token -> a describe with `test.use({ authRole: 'anonymous' })`; insufficient permission -> `test.use({ authRole: '<lower role>' })`. If that role is not in the app's `auth.roles`, add it and report the `<PREFIX>_<ROLE>_USERNAME/_PASSWORD` variables the user must set.
 3. One spec per story: `tests/<app>/api/<key-lowercase>-<slug>.spec.ts`. One `test` per test case, titled `[<jiraKey>] <title>` and tagged with `jira({ story, testCase: jiraKey })`. If a case has no `jiraKey` (Jira writes were skipped), title it `[<TC-id>] ...` and use `jira({ story })`.
    - Happy path: `expectedStatus` + `schema` on the call, then assert the business rule on the body.
    - Negative: call with the expected error status and assert the error code/message.

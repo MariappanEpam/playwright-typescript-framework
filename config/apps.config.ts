@@ -8,6 +8,43 @@
  * Add an app with `npm run new:app -- <name>` or by hand. Environment values are
  * read from env/.env.<TEST_ENV> using the prefix (e.g. EXAMPLE_UI_BASE_URL).
  */
+
+/** How API tests get an access token. Settings and secrets per provider: env/.env.dev.example. */
+export type ApiAuthProvider =
+  | 'oauth2' // any OAuth 2.0 token endpoint (Keycloak, Entra ID, Okta, Ping, in-house)
+  | 'auth0' // Auth0 tenant: /oauth/token with audience, optional password-realm
+  | 'bearer' // static token from <PREFIX>_API_TOKEN
+  | 'none';
+
+/** How the UI session is created before UI tests run. */
+export type UiAuthProvider =
+  | 'auth0' // app redirects to Auth0 Universal Login
+  | 'oauth2' // app redirects to another OAuth 2.0 / OIDC hosted login page
+  | 'form' // the app's own login page; tests/<app>/auth.setup.ts supplies the login steps
+  | 'none';
+
+export type OAuthGrant = 'client_credentials' | 'password';
+
+export interface AppAuthDefinition {
+  /**
+   * Users the tests sign in as. 'default' reads <PREFIX>_USERNAME/_PASSWORD,
+   * any other role <PREFIX>_<ROLE>_USERNAME/_PASSWORD. 'anonymous' is built in and means signed out.
+   */
+  roles: string[];
+  api: {
+    provider: ApiAuthProvider;
+    /** client_credentials: machine token. password: token for the role's user. */
+    grant?: OAuthGrant;
+    /** oauth2 only: client credentials in the form body (default) or as HTTP Basic auth. */
+    clientAuth?: 'body' | 'basic';
+  };
+  ui: {
+    provider: UiAuthProvider;
+    /** Where the setup step starts signing in, relative to the UI base URL. Default '/'. */
+    loginPath?: string;
+  };
+}
+
 export interface AppDefinition {
   /** Folder name under src/apps and tests/. kebab-case. */
   name: string;
@@ -16,6 +53,11 @@ export interface AppDefinition {
   envPrefix: string;
   /** Which kinds of suites this app has. */
   suites: Array<'ui' | 'api'>;
+  /**
+   * Authorization. The providers can be overridden per environment with
+   * <PREFIX>_API_AUTH_PROVIDER, <PREFIX>_API_AUTH_GRANT and <PREFIX>_UI_AUTH_PROVIDER.
+   */
+  auth: AppAuthDefinition;
   /** Used by the story analyst to map a Jira story to this app. */
   jira: {
     projectKeys: string[];
@@ -30,6 +72,11 @@ export const apps: AppDefinition[] = [
     displayName: 'Example CRB application (template, replace with a real app)',
     envPrefix: 'EXAMPLE',
     suites: ['ui', 'api'],
+    auth: {
+      roles: ['default'],
+      api: { provider: 'oauth2', grant: 'client_credentials' },
+      ui: { provider: 'form', loginPath: '/login' },
+    },
     jira: {
       projectKeys: ['CRB'],
       components: ['Example'],

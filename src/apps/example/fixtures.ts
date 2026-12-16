@@ -13,10 +13,8 @@ interface ExampleFixtures {
 export const test = createAppTest('example').extend<ExampleFixtures>({
   loginPage: async ({ page }, use) => use(new LoginPage(page)),
   dashboardPage: async ({ page }, use) => use(new DashboardPage(page)),
-  usersClient: async ({ request, appConfig }, use) => {
-    const auth: Record<string, string> = appConfig.apiToken ? { Authorization: `Bearer ${appConfig.apiToken}` } : {};
-    await use(new UsersClient(request, auth));
-  },
+  // authHeaders carries the token of the test's authRole (OAuth 2.0 / Auth0 / bearer, per config/apps.config.ts).
+  usersClient: async ({ request, authHeaders }, use) => use(new UsersClient(request, authHeaders)),
 });
 
 export { expect } from '@playwright/test';

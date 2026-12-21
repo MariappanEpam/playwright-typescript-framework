@@ -3,11 +3,11 @@
  * Story CRB-0 and test cases CRB-1/CRB-2/CRB-5 are placeholders: delete this file once real stories exist.
  */
 import { test, expect } from '@apps/example/fixtures';
-import { jira } from '@core/traceability';
+import { trace } from '@core/traceability';
 
 // Most UI tests: start signed in with the session stored by tests/example/auth.setup.ts.
 test.describe('CRB-0 Dashboard (signed in)', () => {
-  test('[CRB-5] Signed-in user opens the dashboard without logging in again', jira({ story: 'CRB-0', testCase: 'CRB-5', tags: ['smoke'] }), async ({ dashboardPage }) => {
+  test('[CRB-5] Signed-in user opens the dashboard without logging in again', trace({ story: 'CRB-0', testCase: 'CRB-5', tags: ['smoke'] }), async ({ dashboardPage }) => {
     await dashboardPage.open();
 
     await expect(dashboardPage.page).toHaveURL(/\/dashboard/);
@@ -23,7 +23,7 @@ test.describe('CRB-0 Login (signed out)', () => {
     await loginPage.open();
   });
 
-  test('[CRB-1] Registered user signs in and lands on the dashboard', jira({ story: 'CRB-0', testCase: 'CRB-1' }), async ({ loginPage, dashboardPage, appConfig }) => {
+  test('[CRB-1] Registered user signs in and lands on the dashboard', trace({ story: 'CRB-0', testCase: 'CRB-1' }), async ({ loginPage, dashboardPage, appConfig }) => {
     test.skip(!appConfig.username || !appConfig.password, 'EXAMPLE_USERNAME / EXAMPLE_PASSWORD not set');
 
     await loginPage.login(appConfig.username!, appConfig.password!);
@@ -32,7 +32,7 @@ test.describe('CRB-0 Login (signed out)', () => {
     await expect(dashboardPage.heading).toBeVisible();
   });
 
-  test('[CRB-2] Wrong password shows an error and stays on login', jira({ story: 'CRB-0', testCase: 'CRB-2' }), async ({ loginPage }) => {
+  test('[CRB-2] Wrong password shows an error and stays on login', trace({ story: 'CRB-0', testCase: 'CRB-2' }), async ({ loginPage }) => {
     await loginPage.login('unknown.user', 'wrong-password');
 
     await expect(loginPage.error).toBeVisible();

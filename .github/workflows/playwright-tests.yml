@@ -7,7 +7,7 @@
 #                  regression every test
 #                  ui         every UI suite (projects *-ui)
 #                  api        every API suite (projects *-api)
-#                  story      tests of the Jira key(s) in `filter`, e.g. CRB-123 or CRB-123,CRB-456
+#                  story      tests of the story key(s) in `filter`, e.g. CRB-123 or CRB-123,AB-1234 (Jira or Azure DevOps)
 #                  custom     tests whose title/tags match the regex in `filter`
 #   app            limits any category to one app from config/apps.config.ts
 #   shards         number of VMs the run is split across (Playwright --shard)
@@ -35,7 +35,7 @@ on:
         type: string
         default: ''
       filter:
-        description: "story: Jira key(s), e.g. CRB-123,CRB-456 | custom: grep regex | otherwise ignored"
+        description: "story: story key(s), e.g. CRB-123,AB-1234 | custom: grep regex | otherwise ignored"
         type: string
         default: ''
       environment:
@@ -121,7 +121,7 @@ jobs:
             story)
               keys=$(echo "$FILTER" | tr -d ' ' | tr '[:lower:]' '[:upper:]')
               [[ "$keys" =~ ^[A-Z][A-Z0-9_]+-[0-9]+(,[A-Z][A-Z0-9_]+-[0-9]+)*$ ]] \
-                || fail "category 'story' needs filter = Jira key(s) like CRB-123 or CRB-123,CRB-456"
+                || fail "category 'story' needs filter = story key(s) like CRB-123 or CRB-123,AB-1234"
               grep="@(${keys//,/|})\\b" ;;
             custom)
               [[ -n "$FILTER" ]] || fail "category 'custom' needs a grep regex in filter"

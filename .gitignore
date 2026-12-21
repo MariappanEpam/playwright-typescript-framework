@@ -11,7 +11,10 @@ blob-report/
 env/.env.*
 !env/.env.*.example
 
-# Raw Jira dumps can hold customer data; the analysis and test-cases.json are committed
+# Raw tracker dumps (Jira / Azure DevOps) can hold customer data; the analysis and test-cases.json are committed
 test-cases/**/story-context.*
 
 .claude/settings.local.json
+
+# Visual Studio local state
+.vs/

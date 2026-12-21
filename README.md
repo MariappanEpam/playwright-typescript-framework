@@ -1,37 +1,37 @@
 # CRB Playwright automation
 
-UI and API test automation for CRB platform applications, written in Playwright and TypeScript. It includes an agentic workflow that goes from a Jira user story to linked Jira test cases and automated tests.
+UI and API test automation for CRB platform applications, written in Playwright and TypeScript. It includes an agentic workflow that goes from a user story to linked test cases and automated tests. Each app keeps its stories on its own board: Jira or Azure DevOps.
 
 ## How the workflow works
 
 ```
-/jira-to-tests CRB-123
+/story-to-tests CRB-123          (Jira)     or   /story-to-tests 1234  (Azure DevOps work item → AB-1234)
    │
    ├─ fetch      story + linked feature/epic + already linked tests   → test-cases/CRB-123/story-context.md
    ├─ analyse    app, UI/API scope, numbered acceptance criteria      → test-cases/CRB-123/analysis.md
    ├─ design     test cases (positive, negative, boundary)            → test-cases/CRB-123/test-cases.json
-   ├─ review     you approve the test cases ◄── nothing is written to Jira before this
-   ├─ publish    test cases created in Jira and linked to CRB-123     → keys written back to test-cases.json
+   ├─ review     you approve the test cases ◄── nothing is written to the board before this
+   ├─ publish    test cases created on the story's board, linked to it → keys written back to test-cases.json
    ├─ automate   page objects / API clients + specs                   → src/apps/<app>/…, tests/<app>/ui|api/…
    ├─ verify     typecheck + npx playwright test --grep "@CRB-123\b"
    └─ close      test cases marked automated, coverage comment posted on CRB-123
 ```
 
-The stages are run by Claude Code subagents in `.claude/agents/`: `story-analyst`, `test-case-designer`, `ui-automation-engineer` and `api-automation-engineer`. The orchestrating command is `.claude/commands/jira-to-tests.md`. The Jira calls are plain TypeScript in `src/jira/` behind npm scripts, so CI can run the same steps without an agent.
+The stages are run by Claude Code subagents in `.claude/agents/`: `story-analyst`, `test-case-designer`, `ui-automation-engineer` and `api-automation-engineer`. The orchestrating command is `.claude/commands/story-to-tests.md`. The tracker calls are plain TypeScript in `src/tracker/` behind npm scripts, so CI can run the same steps without an agent.
 
-Each test is traceable both ways. In Jira, the test case is linked to its story. In code, each test has the tags `@<STORY>` and `@<TEST-CASE>`, and the reports carry annotations that link back to Jira.
+Each test is traceable both ways. On the board, the test case is linked to its story. In code, each test has the tags `@<STORY>` and `@<TEST-CASE>`, and the reports carry annotations that link back to the board.
 
 ## Setup
 
 ```bash
 npm install
 npm run install:browsers
-cp .env.example .env                       # Jira URL and credentials, test issue type, link type
+cp .env.example .env                       # tracker URLs and credentials (Jira and/or Azure DevOps)
 cp env/.env.dev.example env/.env.dev       # app URLs and test accounts for the dev environment
-npm run jira:check -- CRB                  # checks credentials, the "Test" issue type and the link type
+npm run tracker:check                      # which app uses which board; checks each configured connection
 ```
 
-Jira settings in `.env`:
+Jira settings in `.env` (for Azure DevOps see [Project management boards](#project-management-boards-jira-and-azure-devops)):
 
 | Variable | Purpose |
 |---|---|
@@ -47,8 +47,9 @@ UI test cases work best with the Playwright MCP server (`.mcp.json`), which lets
 
 ```bash
 # in Claude Code
-/jira-to-tests CRB-123
-/jira-to-tests CRB-123 --no-jira-write     # local test cases and specs only, nothing written to Jira
+/story-to-tests CRB-123                     # Jira story
+/story-to-tests 1234                        # Azure DevOps work item 1234 (key AB-1234)
+/story-to-tests AB-1234 --no-tracker-write  # local test cases and specs only, nothing written to the board
 
 # run tests
 npx playwright test                          # everything
@@ -58,10 +59,48 @@ TEST_ENV=qa npx playwright test              # another environment
 npm run report
 
 # add a CRB application
-npm run new:app -- billing-portal --api-auth=auth0 --ui-auth=auth0
+npm run new:app -- billing-portal --api-auth=auth0 --ui-auth=auth0 --tracker=azure-devops
 ```
 
 Tests skip (rather than fail) when the base URL of their app is not set for the selected `TEST_ENV`.
+
+## Project management boards: Jira and Azure DevOps
+
+Apps in this repo can keep their stories on different boards. `config/trackers.config.ts` defines the connections, and each app points at one:
+
+```ts
+// config/trackers.config.ts
+{ name: 'jira',         type: 'jira',         envPrefix: 'JIRA' },
+{ name: 'azure-devops', type: 'azure-devops', envPrefix: 'ADO', keyPrefix: 'AB' },
+
+// config/apps.config.ts, per app
+tracker: { connection: 'azure-devops', projects: ['CRB Platform'], components: ['CRB Platform\\Billing'], labels: ['billing'] },
+```
+
+- **Credentials** come from `.env`, per connection, using its env prefix: `JIRA_*` for Jira and `ADO_*` for Azure DevOps (all variables are in `.env.example`). A second Jira instance or Azure DevOps organization is another connection with its own prefix, e.g. `JIRA_PAYMENTS_*`.
+- **Keys:** Jira keys are used as they are. An Azure DevOps work item becomes `<keyPrefix>-<id>` (`AB-1234`), so test titles, `@AB-1234` tags, `test-cases/AB-1234/` and `--grep` work the same as for Jira. The scripts also accept `1234` and `AB#1234`.
+- **Routing:** the key picks the connection: the Azure DevOps key prefix, or the Jira project key listed by an app. `story:validate` fails if the story's board is not the board of the app the test cases are for.
+- **Story matching:** the story analyst suggests apps on the story's board whose `components` (Jira components, or an Azure DevOps area path and everything below it), `labels` (Jira labels or Azure DevOps tags) or `projects` match.
+
+What each connector does:
+
+| | Jira (Server/DC and Cloud) | Azure DevOps (Services and Server) |
+|---|---|---|
+| Auth | `JIRA_PAT` (Server/DC) or `JIRA_EMAIL` + `JIRA_API_TOKEN` (Cloud) | `ADO_PAT`, or `ADO_ACCESS_TOKEN` (Entra ID token) |
+| Story's feature | parent, epic link, or a linked issue of a feature type | parent chain (Feature → Epic), or a related Feature/Epic |
+| Acceptance criteria | custom field `JIRA_ACCEPTANCE_CRITERIA_FIELD` | `Microsoft.VSTS.Common.AcceptanceCriteria` (HTML converted to text) |
+| Test case created as | issue of `JIRA_TEST_ISSUE_TYPE`, steps as a table in the description | `Test Case` work item with real test steps, priority, tags, area path |
+| Link to the story | `JIRA_TEST_LINK_TYPE`, e.g. `Tests` | `Tests` / `Tested By` (`ADO_TEST_LINK_TYPE`) |
+| Test suite | n/a | added to `ADO_TEST_PLAN_ID` / `ADO_TEST_SUITE_ID` when set |
+| Coverage comment | comment on the story | entry in the work item's Discussion |
+
+Azure DevOps PAT scopes: Work Items (Read & write), Project and Team (Read), and Test Management (Read & write) if a test suite is set. On Azure DevOps Server, set `ADO_API_VERSION` (7.0 for Server 2022, 6.0 for Server 2020).
+
+```bash
+npm run tracker:check                                              # all boards; unconfigured ones are listed, not failed
+npm run tracker:check -- --tracker=azure-devops --project="CRB Platform"
+npm run story:fetch -- 1234                                        # → test-cases/AB-1234/story-context.md
+```
 
 ## Authorization
 
@@ -98,7 +137,7 @@ Start it from **Actions → Playwright tests → Run workflow**:
 | `test_category` | `smoke` | tests tagged `@smoke` |
 | | `regression` | every test |
 | | `ui` / `api` | every UI / API suite |
-| | `story` | tests of the Jira key(s) in `filter`, e.g. `CRB-123,CRB-456` |
+| | `story` | tests of the story key(s) in `filter`, e.g. `CRB-123,AB-1234` |
 | | `custom` | tests whose title or tags match the regex in `filter` |
 | `app` | app name, or blank | limits any category to one app |
 | `filter` | see above | used by `story` and `custom` only |
@@ -107,7 +146,7 @@ Start it from **Actions → Playwright tests → Run workflow**:
 | `workers` | 1–16 (default 4) | parallel workers on each VM |
 
 How a run works:
-1. **Plan:** a small job validates the inputs, turns them into Playwright `--project` and `--grep` filters, and lists the matching tests. An unknown app, a bad Jira key, or a filter that matches nothing fails here, before any test VMs start.
+1. **Plan:** a small job validates the inputs, turns them into Playwright `--project` and `--grep` filters, and lists the matching tests. An unknown app, a bad story key, or a filter that matches nothing fails here, before any test VMs start.
 2. **Test:** one VM per shard, in parallel. Browsers are cached, and API-only runs skip the browser download.
 3. **Report:** the shard results are merged into one HTML, JUnit and JSON report. The report is uploaded as an artifact, and a pass/fail table with the failed tests is added to the run summary.
 

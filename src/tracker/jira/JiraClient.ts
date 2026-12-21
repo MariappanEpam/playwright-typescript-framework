@@ -8,19 +8,35 @@ export class JiraError extends Error {
     readonly path: string,
     readonly responseBody: string,
   ) {
-    super(`Jira ${method} ${path} failed with ${status}: ${responseBody.slice(0, 500)}`);
+    super(`Jira ${method} ${path} failed with ${status}: ${JiraError.summary(status, responseBody)}`);
+  }
+
+  private static summary(status: number, body: string): string {
+    try {
+      const parsed = JSON.parse(body) as { message?: string; errorMessages?: string[]; errors?: Record<string, string> };
+      const messages = [...(parsed.message ? [parsed.message] : []), ...(parsed.errorMessages ?? []), ...Object.entries(parsed.errors ?? {}).map(([k, v]) => `${k}: ${v}`)];
+      if (messages.length) return messages.join('; ');
+    } catch {
+      // not JSON
+    }
+    if (/<html/i.test(body)) {
+      return status === 401 || status === 403
+        ? 'not authorized: check the token and JIRA_DEPLOYMENT (server = PAT as Bearer, cloud = email + API token)'
+        : `HTML error page (${/<title>([^<]*)<\/title>/i.exec(body)?.[1]?.trim() ?? 'no title'})`;
+    }
+    return body.slice(0, 500);
   }
 }
 
 /**
- * Minimal Jira REST v2 client. Covers what the Jira MCP server cannot do
+ * Minimal Jira REST v2 client (Server/DC and Cloud). Covers what the Jira MCP server cannot do
  * (issue links, labels, updates) so the workflow also runs headless in CI.
  */
 export class JiraClient {
   constructor(readonly settings: JiraSettings) {}
 
-  static fromEnv(): JiraClient {
-    return new JiraClient(loadJiraSettings());
+  static fromEnv(prefix = 'JIRA'): JiraClient {
+    return new JiraClient(loadJiraSettings(prefix));
   }
 
   browseUrl(key: string): string {

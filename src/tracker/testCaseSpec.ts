@@ -1,15 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { findApp } from '@config/apps.config';
 import { projectRoot } from '@core/config/env';
+import { KEY_PATTERN, resolveKey } from './connections';
 
-const issueKey = z.string().regex(/^[A-Z][A-Z0-9_]+-\d+$/, 'must be a Jira key like CRB-123');
+const issueKey = z.string().regex(KEY_PATTERN, 'must be a story / test case key like CRB-123 or AB-1234');
 
 export const testCaseSchema = z.object({
   /** Local id, stable across edits: TC-01, TC-02 ... */
   id: z.string().regex(/^TC-\d{2,}$/),
-  /** Filled in by `npm run jira:sync` when the Jira test case is created. Never invent one. */
-  jiraKey: issueKey.optional(),
+  /** Filled in by `npm run story:sync` when the test case is created in the tracker (Jira or Azure DevOps). Never invent one. */
+  trackerKey: issueKey.optional(),
   title: z.string().min(5).max(200),
   objective: z.string().min(1),
   type: z.enum(['UI', 'API']),
@@ -70,6 +72,17 @@ export function checkTestCaseFile(spec: TestCaseFile, storyKey: string): string[
   const problems: string[] = [];
   if (spec.storyKey !== storyKey.toUpperCase()) problems.push(`storyKey is ${spec.storyKey}, expected ${storyKey.toUpperCase()}`);
 
+  // The story's board must be the one the app is configured for, or test cases land on the wrong board.
+  try {
+    const { connection } = resolveKey(spec.storyKey);
+    const expected = findApp(spec.app).tracker.connection;
+    if (connection.name !== expected) {
+      problems.push(`${spec.storyKey} is on tracker "${connection.name}" but app ${spec.app} uses "${expected}" (config/apps.config.ts)`);
+    }
+  } catch (error) {
+    problems.push(error instanceof Error ? error.message : String(error));
+  }
+
   const ids = spec.testCases.map((t) => t.id);
   const dupes = ids.filter((id, i) => ids.indexOf(id) !== i);
   if (dupes.length) problems.push(`duplicate ids: ${[...new Set(dupes)].join(', ')}`);
@@ -87,8 +100,8 @@ export function checkTestCaseFile(spec: TestCaseFile, storyKey: string): string[
       continue;
     }
     const source = fs.readFileSync(specPath, 'utf8');
-    if (tc.jiraKey && !source.includes(`testCase: '${tc.jiraKey}'`)) {
-      problems.push(`${tc.id}: ${tc.automation.specFile} has no test tagged with jira({ ..., testCase: '${tc.jiraKey}' })`);
+    if (tc.trackerKey && !source.includes(`testCase: '${tc.trackerKey}'`)) {
+      problems.push(`${tc.id}: ${tc.automation.specFile} has no test tagged with trace({ ..., testCase: '${tc.trackerKey}' })`);
     }
   }
   return problems;

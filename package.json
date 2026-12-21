@@ -2,7 +2,7 @@
   "name": "crb-playwright-automation",
   "version": "1.0.0",
   "private": true,
-  "description": "Agentic Playwright + TypeScript UI and API automation for CRB platform applications, driven from Jira user stories.",
+  "description": "Agentic Playwright + TypeScript UI and API automation for CRB platform applications, driven from Jira and Azure DevOps user stories.",
   "type": "commonjs",
   "engines": {
     "node": ">=20"
@@ -17,10 +17,10 @@
     "report": "playwright show-report reports/html",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
-    "jira:story": "tsx scripts/jira-fetch-story.ts",
-    "jira:validate": "tsx scripts/jira-sync-test-cases.ts --validate-only",
-    "jira:sync": "tsx scripts/jira-sync-test-cases.ts",
-    "jira:check": "tsx scripts/jira-check-connection.ts",
+    "story:fetch": "tsx scripts/story-fetch.ts",
+    "story:validate": "tsx scripts/story-sync.ts --validate-only",
+    "story:sync": "tsx scripts/story-sync.ts",
+    "tracker:check": "tsx scripts/tracker-check.ts",
     "new:app": "tsx scripts/new-app.ts",
     "install:browsers": "playwright install --with-deps chromium"
   },

@@ -2,8 +2,8 @@
  * Registry of CRB platform applications under test.
  *
  * Each entry produces Playwright projects `<name>-ui` and/or `<name>-api`
- * (see playwright.config.ts) and tells the agentic workflow which app a Jira
- * story belongs to, by matching the story's components and labels.
+ * (see playwright.config.ts) and tells the agentic workflow which app a story
+ * belongs to and which tracker (Jira or Azure DevOps, config/trackers.config.ts) holds it.
  *
  * Add an app with `npm run new:app -- <name>` or by hand. Environment values are
  * read from env/.env.<TEST_ENV> using the prefix (e.g. EXAMPLE_UI_BASE_URL).
@@ -58,12 +58,19 @@ export interface AppDefinition {
    * <PREFIX>_API_AUTH_PROVIDER, <PREFIX>_API_AUTH_GRANT and <PREFIX>_UI_AUTH_PROVIDER.
    */
   auth: AppAuthDefinition;
-  /** Used by the story analyst to map a Jira story to this app. */
-  jira: {
-    projectKeys: string[];
-    components: string[];
-    labels: string[];
-  };
+  /** Where this app's stories live, and how a story is matched to this app. */
+  tracker: AppTrackerDefinition;
+}
+
+export interface AppTrackerDefinition {
+  /** A connection name from config/trackers.config.ts. */
+  connection: string;
+  /** Jira project keys (CRB) or Azure DevOps team project names. A Jira project key also picks the connection for its stories. */
+  projects: string[];
+  /** Jira components, or Azure DevOps area paths (a story under a listed area path, or below it, matches). */
+  components: string[];
+  /** Jira labels or Azure DevOps tags. */
+  labels: string[];
 }
 
 export const apps: AppDefinition[] = [
@@ -77,12 +84,15 @@ export const apps: AppDefinition[] = [
       api: { provider: 'oauth2', grant: 'client_credentials' },
       ui: { provider: 'form', loginPath: '/login' },
     },
-    jira: {
-      projectKeys: ['CRB'],
+    tracker: {
+      connection: 'jira',
+      projects: ['CRB'],
       components: ['Example'],
       labels: ['example-app'],
     },
   },
+  // An app whose stories are in Azure DevOps:
+  //   tracker: { connection: 'azure-devops', projects: ['CRB Platform'], components: ['CRB Platform\\Billing'], labels: ['billing'] },
   // <new-app-marker> do not remove: scripts/new-app.ts inserts new apps above this line
 ];
 

@@ -18,7 +18,7 @@
       "@config/*": ["./config/*"],
       "@core/*": ["./src/core/*"],
       "@apps/*": ["./src/apps/*"],
-      "@jira/*": ["./src/jira/*"]
+      "@tracker/*": ["./src/tracker/*"]
     }
   },
   "include": ["config/**/*.ts", "src/**/*.ts", "tests/**/*.ts", "scripts/**/*.ts", "playwright.config.ts"],

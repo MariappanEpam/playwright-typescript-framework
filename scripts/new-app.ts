@@ -1,8 +1,9 @@
 /**
- * npm run new:app -- <app-name> [--ui-only | --api-only] [--api-auth=<provider>] [--ui-auth=<provider>]
+ * npm run new:app -- <app-name> [--ui-only | --api-only] [--api-auth=<provider>] [--ui-auth=<provider>] [--tracker=<connection>]
  *
  *   --api-auth  oauth2 | auth0 | bearer | none   (default none)
  *   --ui-auth   auth0 | oauth2 | form | none     (default none)
+ *   --tracker   a connection from config/trackers.config.ts, e.g. jira or azure-devops (default: the first one)
  *
  * Scaffolds src/apps/<app>, tests/<app>/{ui,api} and tests/<app>/auth.setup.ts, registers the app in
  * config/apps.config.ts and adds its variables to env/.env.dev.example.
@@ -11,11 +12,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { projectRoot } from '@core/config/env';
 import { apps } from '@config/apps.config';
+import { trackers } from '@config/trackers.config';
 
 const args = process.argv.slice(2);
 const name = args.find((a) => !a.startsWith('--'));
 const option = (key: string) => args.find((a) => a.startsWith(`--${key}=`))?.split('=')[1];
-const usage = 'Usage: npm run new:app -- <app-name> [--ui-only | --api-only] [--api-auth=oauth2|auth0|bearer|none] [--ui-auth=auth0|oauth2|form|none]';
+const usage = `Usage: npm run new:app -- <app-name> [--ui-only | --api-only] [--api-auth=oauth2|auth0|bearer|none] [--ui-auth=auth0|oauth2|form|none] [--tracker=${trackers.map((t) => t.name).join('|')}]`;
 
 if (!name || !/^[a-z][a-z0-9-]*$/.test(name)) {
   console.error(`${usage}   (kebab-case name)`);
@@ -31,6 +33,11 @@ const apiAuth = option('api-auth') ?? 'none';
 const uiAuth = suites.includes('ui') ? (option('ui-auth') ?? 'none') : 'none';
 if (!['oauth2', 'auth0', 'bearer', 'none'].includes(apiAuth) || !['auth0', 'oauth2', 'form', 'none'].includes(uiAuth)) {
   console.error(usage);
+  process.exit(2);
+}
+const tracker = trackers.find((t) => t.name === (option('tracker') ?? trackers[0]?.name));
+if (!tracker) {
+  console.error(`Unknown tracker connection. ${usage}`);
   process.exit(2);
 }
 
@@ -97,8 +104,9 @@ const entry = `  {
       api: { provider: '${apiAuth}'${apiAuth === 'oauth2' || apiAuth === 'auth0' ? ", grant: 'client_credentials'" : ''} },
       ui: { provider: '${uiAuth}' },
     },
-    jira: {
-      projectKeys: [],
+    tracker: {
+      connection: '${tracker.name}',
+      projects: [],
       components: [],
       labels: [],
     },
@@ -113,4 +121,5 @@ if (apiAuth === 'auth0') vars.push(...['DOMAIN', 'CLIENT_ID', 'CLIENT_SECRET', '
 if (apiAuth === 'bearer') vars.push(`${prefix}_API_TOKEN=`);
 fs.appendFileSync(path.join(projectRoot, 'env/.env.dev.example'), `\n# ---------- ${name} ----------\n${vars.join('\n')}\n`);
 console.log('  env/.env.dev.example (variables added)');
-console.log(`\nNext: fill jira.projectKeys/components/labels and auth.roles for ${name} in config/apps.config.ts, and set ${prefix}_* in env/.env.<TEST_ENV>.`);
+const trackerHint = tracker.type === 'jira' ? 'Jira project keys, components, labels' : 'Azure DevOps team projects, area paths, tags';
+console.log(`\nNext: in config/apps.config.ts fill tracker.projects/components/labels for ${name} (${tracker.name}: ${trackerHint}) and auth.roles, and set ${prefix}_* in env/.env.<TEST_ENV>.`);
